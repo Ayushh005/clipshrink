@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.clipshrink.clipshrink"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
