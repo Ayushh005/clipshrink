@@ -226,13 +226,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      floatingActionButton: _items.isEmpty
-          ? FloatingActionButton.extended(
-              onPressed: _pickVideos,
-              icon: const Icon(Icons.video_library_outlined),
-              label: const Text('Pick Videos'),
-            )
-          : null,
       bottomNavigationBar: _items.isEmpty
           ? null
           : SafeArea(
@@ -406,22 +399,10 @@ class _EmptyState extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: onPick,
-                  icon: const Icon(Icons.videocam_outlined),
-                  label: const Text('Select Videos'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: onPick,
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Photos (Coming Soon)'),
-                ),
-              ],
+            FilledButton.icon(
+              onPressed: onPick,
+              icon: const Icon(Icons.videocam_outlined),
+              label: const Text('Select Videos'),
             ),
           ],
         ),

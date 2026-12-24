@@ -33,20 +33,24 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         pendingPickResult = result
-                        val intent = Intent(
-                            Intent.ACTION_PICK,
-                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                        ).apply {
-                            type = "video/*"
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                type = "video/*"
+                            }
+                        } else {
+                            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "video/*"
+                            }
                         }
                         startActivityForResult(intent, requestPickVideo)
                     }
 
                     "saveVideoWithDate" -> {
                         val filePath = call.argument<String>("path")
-                        val dateTakenMs = call.argument<Long>("dateTakenMs")
-                        val dateModifiedSec = call.argument<Long>("dateModifiedSec")
-                        val dateAddedSec = call.argument<Long>("dateAddedSec")
+                        val dateTakenMs = call.argument<Number>("dateTakenMs")?.toLong()
+                        val dateModifiedSec = call.argument<Number>("dateModifiedSec")?.toLong()
+                        val dateAddedSec = call.argument<Number>("dateAddedSec")?.toLong()
                         val relativePath = call.argument<String>("relativePath")
                         val displayName = call.argument<String>("displayName")
 
