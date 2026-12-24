@@ -31,10 +31,16 @@ enum CompressionPreset {
 
 enum VideoJobStatus { idle, compressing, done, saved, error }
 
-/// Snapshot of the original video's metadata captured before compression.
+/// Snapshot of the original video's real MediaStore metadata captured before
+/// copying to cache or compressing.
 class VideoMetadata {
   const VideoMetadata({
     required this.lastModified,
+    this.originalContentUri,
+    this.dateTakenMs,
+    this.dateModifiedSec,
+    this.dateAddedSec,
+    this.relativePath,
     this.durationMs,
     this.width,
     this.height,
@@ -44,6 +50,11 @@ class VideoMetadata {
   });
 
   final DateTime lastModified;
+  final String? originalContentUri;
+  final int? dateTakenMs;
+  final int? dateModifiedSec;
+  final int? dateAddedSec;
+  final String? relativePath;
   final double? durationMs;
   final int? width;
   final int? height;
@@ -66,6 +77,7 @@ class VideoItem {
     this.progress = 0,
     this.errorMessage,
     this.timestampPreserved = false,
+    this.originalDeleted = false,
   });
 
   final String id;
@@ -80,6 +92,7 @@ class VideoItem {
   double progress;
   String? errorMessage;
   bool timestampPreserved;
+  bool originalDeleted;
 
   int get savedBytes {
     if (compressedSizeBytes == null) return 0;

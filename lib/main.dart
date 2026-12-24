@@ -122,9 +122,14 @@ class _HomePageState extends State<HomePage> {
   Future<void> _saveItem(VideoItem item) async {
     try {
       await _service.saveToGallery(item);
+      final deleted = await _service.deleteOriginal(item);
       if (mounted) {
         setState(() {});
-        _showSnack('Saved ${item.fileName} to ClipShrink album.');
+        _showSnack(
+          deleted
+              ? 'Replaced ${item.fileName} at its original date & folder.'
+              : 'Saved ${item.fileName} at its original date & folder.',
+        );
       }
     } catch (e) {
       _showSnack('Save failed: $e', isError: true);
@@ -137,6 +142,7 @@ class _HomePageState extends State<HomePage> {
       if (item.status != VideoJobStatus.done) continue;
       try {
         await _service.saveToGallery(item);
+        await _service.deleteOriginal(item);
         count++;
       } catch (e) {
         _showSnack('Failed to save ${item.fileName}: $e', isError: true);
@@ -144,7 +150,7 @@ class _HomePageState extends State<HomePage> {
       if (mounted) setState(() {});
     }
     if (count > 0 && mounted) {
-      _showSnack('Saved $count video${count == 1 ? '' : 's'} to gallery.');
+      _showSnack('Saved $count video${count == 1 ? '' : 's'} at original date & folder.');
     }
   }
 

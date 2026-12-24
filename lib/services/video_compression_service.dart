@@ -8,8 +8,9 @@ import 'package:video_compress/video_compress.dart';
 
 import '../models/video_item.dart';
 
-/// Handles picking videos, compressing them, preserving original timestamps
-/// and metadata snapshots, and saving results back to the device gallery.
+/// Handles picking videos with real Android MediaStore metadata, compressing
+/// them, saving back in the exact same folder & date position, and optionally
+/// deleting the original large video via Android's system confirmation dialog.
 class VideoCompressionService {
   VideoCompressionService({ImagePicker? picker})
     : _picker = picker ?? ImagePicker();
@@ -23,9 +24,58 @@ class VideoCompressionService {
   Subscription subscribeProgress(void Function(double progress) onProgress) =>
       VideoCompress.compressProgress$.subscribe(onProgress);
 
-  /// Opens the gallery **videos-only** picker so photos and videos never mix,
-  /// and captures original file timestamps and metadata before compression.
+  /// Opens the gallery **videos-only** picker. On Android, uses the native
+  /// MediaStore picker so we read the TRUE original `DATE_TAKEN`,
+  /// `DATE_MODIFIED`, `DATE_ADDED`, and `RELATIVE_PATH` before copying to cache.
   Future<List<VideoItem>> pickVideos() async {
+    if (Platform.isAndroid) {
+      final result = await _mediaChannel
+          .invokeMapMethod<String, dynamic>('pickVideoWithMetadata');
+      if (result == null) return [];
+
+      final tempPath = result['tempPath'] as String?;
+      if (tempPath == null) return [];
+
+      final contentUri = result['contentUri'] as String?;
+      final displayName =
+          (result['displayName'] as String?) ?? p.basename(tempPath);
+      final dateTakenMs = (result['dateTakenMs'] as int?) ??
+          DateTime.now().millisecondsSinceEpoch;
+      final dateModifiedSec =
+          (result['dateModifiedSec'] as int?) ?? (dateTakenMs ~/ 1000);
+      final dateAddedSec =
+          (result['dateAddedSec'] as int?) ?? (dateTakenMs ~/ 1000);
+      final relativePath = result['relativePath'] as String?;
+      final sizeBytes =
+          (result['sizeBytes'] as int?) ?? await File(tempPath).length();
+
+      final mediaInfo = await VideoCompress.getMediaInfo(tempPath);
+
+      return [
+        VideoItem(
+          id: '${DateTime.now().microsecondsSinceEpoch}',
+          sourcePath: tempPath,
+          fileName: displayName,
+          originalSizeBytes: sizeBytes,
+          metadata: VideoMetadata(
+            lastModified: DateTime.fromMillisecondsSinceEpoch(dateTakenMs),
+            originalContentUri: contentUri,
+            dateTakenMs: dateTakenMs,
+            dateModifiedSec: dateModifiedSec,
+            dateAddedSec: dateAddedSec,
+            relativePath: relativePath,
+            durationMs: mediaInfo.duration,
+            width: mediaInfo.width,
+            height: mediaInfo.height,
+            orientation: mediaInfo.orientation,
+            title: mediaInfo.title,
+            author: mediaInfo.author,
+          ),
+        ),
+      ];
+    }
+
+    // Fallback for iOS / non-Android platforms
     final xFile = await _picker.pickVideo(source: ImageSource.gallery);
     if (xFile == null) return [];
 
@@ -46,6 +96,9 @@ class VideoCompressionService {
         originalSizeBytes: stat.size,
         metadata: VideoMetadata(
           lastModified: stat.modified,
+          dateTakenMs: stat.modified.millisecondsSinceEpoch,
+          dateModifiedSec: stat.modified.millisecondsSinceEpoch ~/ 1000,
+          dateAddedSec: stat.modified.millisecondsSinceEpoch ~/ 1000,
           durationMs: mediaInfo.duration,
           width: mediaInfo.width,
           height: mediaInfo.height,
@@ -62,8 +115,7 @@ class VideoCompressionService {
     return _picker.pickMultiImage();
   }
 
-  /// Compresses [item] using [preset] and reapplies the original file's
-  /// `lastModified` timestamp to the compressed output so ordering stays intact.
+  /// Compresses [item] using [preset] and reapplies the original timestamp.
   Future<void> compress(
     VideoItem item,
     CompressionPreset preset,
@@ -87,14 +139,11 @@ class VideoCompressionService {
 
       final outputFile = File(outputPath);
 
-      // Reapply the original file modification timestamp so chronological
-      // ordering matches the source video.
       var timestampRestored = false;
       try {
         await outputFile.setLastModified(item.metadata.lastModified);
         timestampRestored = true;
       } catch (_) {
-        // Some sandboxed/scoped storage locations may reject mtime changes.
         timestampRestored = false;
       }
 
@@ -111,34 +160,59 @@ class VideoCompressionService {
     }
   }
 
-  /// Saves a compressed video back to the device gallery inside a dedicated
-  /// "ClipShrink" album.
+  /// Saves the compressed video into the **same folder** with the **exact
+  /// original MediaStore dates** so it stays in the original gallery position.
   Future<void> saveToGallery(VideoItem item) async {
     final outputPath = item.compressedPath;
     if (outputPath == null) {
       throw Exception('Video has not been compressed yet.');
     }
 
-    final hasAccess = await Gal.hasPermission(toAlbum: true);
-    if (!hasAccess) {
-      final granted = await Gal.requestPermission(toAlbum: true);
-      if (!granted) {
-        throw Exception('Gallery permission was denied.');
-      }
-    }
-
     if (Platform.isAndroid) {
       final baseName = p.basenameWithoutExtension(item.fileName);
       final displayName = '${baseName}_compressed.mp4';
+      final meta = item.metadata;
       await _mediaChannel.invokeMethod<String>('saveVideoWithDate', {
         'path': outputPath,
-        'dateTakenMs': item.metadata.lastModified.millisecondsSinceEpoch,
+        'dateTakenMs':
+            meta.dateTakenMs ?? meta.lastModified.millisecondsSinceEpoch,
+        'dateModifiedSec': meta.dateModifiedSec ??
+            (meta.lastModified.millisecondsSinceEpoch ~/ 1000),
+        'dateAddedSec': meta.dateAddedSec ??
+            (meta.lastModified.millisecondsSinceEpoch ~/ 1000),
+        'relativePath': meta.relativePath,
         'displayName': displayName,
       });
     } else {
+      final hasAccess = await Gal.hasPermission(toAlbum: true);
+      if (!hasAccess) {
+        final granted = await Gal.requestPermission(toAlbum: true);
+        if (!granted) {
+          throw Exception('Gallery permission was denied.');
+        }
+      }
       await Gal.putVideo(outputPath, album: 'ClipShrink');
     }
+
     item.status = VideoJobStatus.saved;
+  }
+
+  /// Shows Android's system confirmation dialog to delete the original large
+  /// video after the compressed copy has been saved.
+  Future<bool> deleteOriginal(VideoItem item) async {
+    if (!Platform.isAndroid) return false;
+    final uri = item.metadata.originalContentUri;
+    if (uri == null || uri.isEmpty) return false;
+
+    final deleted = await _mediaChannel.invokeMethod<bool>(
+      'deleteOriginalVideo',
+      {'contentUri': uri},
+    );
+    if (deleted == true) {
+      item.originalDeleted = true;
+      return true;
+    }
+    return false;
   }
 
   Future<void> cancel() => VideoCompress.cancelCompression();
