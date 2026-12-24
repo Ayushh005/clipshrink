@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
@@ -13,48 +14,52 @@ class VideoCompressionService {
   VideoCompressionService({ImagePicker? picker})
     : _picker = picker ?? ImagePicker();
 
+  static const MethodChannel _mediaChannel =
+      MethodChannel('com.clipshrink.clipshrink/media');
+
   final ImagePicker _picker;
 
   /// Subscribes to compression progress updates from 0 to 100.
   Subscription subscribeProgress(void Function(double progress) onProgress) =>
       VideoCompress.compressProgress$.subscribe(onProgress);
 
-  /// Opens the gallery to select one or more videos and captures their
-  /// original file timestamps and media metadata before any processing.
+  /// Opens the gallery **videos-only** picker so photos and videos never mix,
+  /// and captures original file timestamps and metadata before compression.
   Future<List<VideoItem>> pickVideos() async {
-    final pickedFiles = await _picker.pickMultipleMedia();
-    final items = <VideoItem>[];
+    final xFile = await _picker.pickVideo(source: ImageSource.gallery);
+    if (xFile == null) return [];
 
-    for (final xFile in pickedFiles) {
-      final path = xFile.path;
-      if (!_isVideoPath(path)) continue;
+    final path = xFile.path;
+    if (!_isVideoPath(path)) return [];
 
-      final file = File(path);
-      if (!await file.exists()) continue;
+    final file = File(path);
+    if (!await file.exists()) return [];
 
-      final stat = await file.stat();
-      final mediaInfo = await VideoCompress.getMediaInfo(path);
+    final stat = await file.stat();
+    final mediaInfo = await VideoCompress.getMediaInfo(path);
 
-      items.add(
-        VideoItem(
-          id: '${DateTime.now().microsecondsSinceEpoch}_${items.length}',
-          sourcePath: path,
-          fileName: p.basename(path),
-          originalSizeBytes: stat.size,
-          metadata: VideoMetadata(
-            lastModified: stat.modified,
-            durationMs: mediaInfo.duration,
-            width: mediaInfo.width,
-            height: mediaInfo.height,
-            orientation: mediaInfo.orientation,
-            title: mediaInfo.title,
-            author: mediaInfo.author,
-          ),
+    return [
+      VideoItem(
+        id: '${DateTime.now().microsecondsSinceEpoch}',
+        sourcePath: path,
+        fileName: p.basename(path),
+        originalSizeBytes: stat.size,
+        metadata: VideoMetadata(
+          lastModified: stat.modified,
+          durationMs: mediaInfo.duration,
+          width: mediaInfo.width,
+          height: mediaInfo.height,
+          orientation: mediaInfo.orientation,
+          title: mediaInfo.title,
+          author: mediaInfo.author,
         ),
-      );
-    }
+      ),
+    ];
+  }
 
-    return items;
+  /// Opens the gallery **photos-only** picker.
+  Future<List<XFile>> pickPhotos() async {
+    return _picker.pickMultiImage();
   }
 
   /// Compresses [item] using [preset] and reapplies the original file's
@@ -122,7 +127,17 @@ class VideoCompressionService {
       }
     }
 
-    await Gal.putVideo(outputPath, album: 'ClipShrink');
+    if (Platform.isAndroid) {
+      final baseName = p.basenameWithoutExtension(item.fileName);
+      final displayName = '${baseName}_compressed.mp4';
+      await _mediaChannel.invokeMethod<String>('saveVideoWithDate', {
+        'path': outputPath,
+        'dateTakenMs': item.metadata.lastModified.millisecondsSinceEpoch,
+        'displayName': displayName,
+      });
+    } else {
+      await Gal.putVideo(outputPath, album: 'ClipShrink');
+    }
     item.status = VideoJobStatus.saved;
   }
 
